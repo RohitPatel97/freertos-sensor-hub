@@ -16,6 +16,7 @@
 #include "sensor_hub/processing.h"
 #include "sensor_hub/sensor_state.h"
 #include "sensor_hub/telemetry.h"
+#include "sensor_hub/uptime.h"
 
 /* Supplied by main.c, or by the peripheral setup in a CubeMX integration. */
 extern I2C_HandleTypeDef hi2c1;
@@ -53,6 +54,7 @@ static void heartbeat(HubTaskId task) {
 
 static void sensor_task(void *argument) {
     uint32_t sequence = 0U;
+    uint64_t uptime_ms = 0U;
     HAL_StatusTypeDef timer_status;
     (void)argument;
     status.mpu6050_online = hub_mpu6050_init(&mpu6050, &bus, HUB_MPU6050_ADDRESS);
@@ -74,7 +76,8 @@ static void sensor_task(void *argument) {
         started = hub_stm32_dwt_cycles();
         memset(&raw, 0, sizeof(raw));
         raw.sequence = sequence++;
-        raw.timestamp_us = (uint64_t)xTaskGetTickCount() * 1000ULL;
+        uptime_ms = hub_extend_tick_ms(uptime_ms, (uint32_t)xTaskGetTickCount());
+        raw.timestamp_us = uptime_ms * 1000ULL;
         mpu_ok = hub_mpu6050_read(&mpu6050, &imu);
         bmp_ok = hub_bmp280_read(&bmp280, &baro);
         hub_sensor_state_update(mpu_ok, &status.mpu6050_online,

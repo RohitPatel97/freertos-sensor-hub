@@ -13,6 +13,7 @@
 #include "sensor_hub/processing.h"
 #include "sensor_hub/sensor_state.h"
 #include "sensor_hub/telemetry.h"
+#include "sensor_hub/uptime.h"
 
 #define CHECK(condition)                                                        \
     do {                                                                        \
@@ -284,13 +285,24 @@ static void test_telemetry_failure_contract(void) {
     CHECK(hub_telemetry_format(NULL, 10U, &sample, &status, &counters) == -1);
 }
 
+static void test_acquisition_clock_wrap(void) {
+    uint64_t ms = hub_extend_tick_ms(0U, UINT32_MAX - 4U);
+    CHECK(ms == UINT32_MAX - 4U);
+    ms = hub_extend_tick_ms(ms, 5U);
+    CHECK(ms == (1ULL << 32) + 5U);
+    CHECK(hub_extend_tick_ms(ms, 5U) == ms);
+    ms = hub_extend_tick_ms(ms, UINT32_MAX);
+    CHECK(hub_extend_tick_ms(ms, 0U) == (2ULL << 32));
+}
+
 int main(void) {
+    test_acquisition_clock_wrap();
     test_i2c_retry_and_mutex();
     test_bmp280_datasheet_vector();
     test_sensor_state_transitions();
     test_health_deadline_boundaries_and_wrap();
     test_processing_health_and_telemetry();
     test_telemetry_failure_contract();
-    puts("6 core test groups passed");
+    puts("7 core test groups passed");
     return 0;
 }
