@@ -2,6 +2,9 @@ include(FetchContent)
 enable_language(ASM)
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 
+option(HUB_UART_DMA "Use the bounded USART2 DMA transmitter" OFF)
+option(HUB_BENCH_SLOW "Use 38400 baud to create backpressure" OFF)
+option(HUB_BENCH_LOSS "Simulate acquisition failure between seconds 3 and 7" OFF)
 option(HUB_ENABLE_WATCHDOG "Start the hardware watchdog (enable after board bring-up)" OFF)
 
 # HAL and device commits are the pair shipped with STM32CubeF4 v1.28.1.
@@ -31,6 +34,9 @@ configure_file(${PROJECT_SOURCE_DIR}/LICENSE licenses/Sensor-Hub-LICENSE.txt COP
 
 add_library(board_config INTERFACE)
 target_compile_definitions(board_config INTERFACE STM32F401xE USE_HAL_DRIVER
+    HUB_UART_DMA=$<BOOL:${HUB_UART_DMA}>
+    HUB_BENCH_SLOW=$<BOOL:${HUB_BENCH_SLOW}>
+    HUB_BENCH_LOSS=$<BOOL:${HUB_BENCH_LOSS}>
     HUB_ENABLE_WATCHDOG=$<BOOL:${HUB_ENABLE_WATCHDOG}>)
 target_include_directories(board_config INTERFACE Core/Inc)
 target_include_directories(board_config SYSTEM INTERFACE
@@ -72,6 +78,7 @@ add_executable(sensor_hub_firmware
     ${stm32_device_SOURCE_DIR}/Source/Templates/gcc/startup_stm32f401xe.s)
 set_target_properties(sensor_hub_firmware PROPERTIES SUFFIX ".elf")
 target_compile_options(sensor_hub_firmware PRIVATE
+    -g
     $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Wpedantic;-Werror;-fstack-usage>)
 target_compile_options(sensor_hub_core PRIVATE -fstack-usage)
 target_link_libraries(sensor_hub_firmware PRIVATE sensor_hub_core board_support)

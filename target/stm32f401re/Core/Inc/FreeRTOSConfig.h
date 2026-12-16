@@ -5,6 +5,10 @@
 #include "stm32f4xx.h"
 
 void Error_Handler(void);
+void hub_trace_switch_out(void *task);
+extern volatile uint32_t hub_slice_start;
+#define traceTASK_SWITCHED_IN() do { hub_slice_start = DWT->CYCCNT; } while (0)
+#define traceTASK_SWITCHED_OUT() hub_trace_switch_out((void *)pxCurrentTCB)
 
 #define configUSE_PREEMPTION                     1
 #define configCPU_CLOCK_HZ                       (SystemCoreClock)

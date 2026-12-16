@@ -66,7 +66,7 @@ static void peripheral_init(void) {
     if (HAL_I2C_Init(&hi2c1) != HAL_OK) { Error_Handler(); }
 
     huart2.Instance = USART2;
-    huart2.Init.BaudRate = 115200U;
+    huart2.Init.BaudRate = HUB_BENCH_SLOW ? 38400U : 115200U;
     huart2.Init.WordLength = UART_WORDLENGTH_8B;
     huart2.Init.StopBits = UART_STOPBITS_1;
     huart2.Init.Parity = UART_PARITY_NONE;

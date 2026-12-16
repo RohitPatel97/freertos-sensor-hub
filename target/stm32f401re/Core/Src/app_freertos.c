@@ -9,6 +9,7 @@
 
 #include "hub_stm32_port.h"
 #include "main.h"
+#include "hub_bench.h"
 #include "sensor_hub/bmp280.h"
 #include "sensor_hub/config.h"
 #include "sensor_hub/health.h"
@@ -46,6 +47,15 @@ static TaskHandle_t task_handles[HUB_TASK_COUNT];
 /* Debugger-visible stack minima, in StackType_t words, refreshed at 1 Hz. */
 volatile uint32_t hub_stack_high_water_words[HUB_TASK_COUNT];
 
+volatile HubBench hub_bench;
+volatile uint32_t hub_slice_start;
+
+void hub_trace_switch_out(void *task) {
+    if (task == task_handles[HUB_TASK_TELEMETRY]) {
+        hub_bench.telemetry_cycles += DWT->CYCCNT - hub_slice_start;
+    }
+}
+
 static void heartbeat(HubTaskId task) {
     taskENTER_CRITICAL();
     hub_health_heartbeat(&health, task, (uint32_t)xTaskGetTickCount());
@@ -53,7 +63,7 @@ static void heartbeat(HubTaskId task) {
 }
 
 static void sensor_task(void *argument) {
-    uint32_t sequence = 0U;
+    uint32_t sequence = 0U, previous = 0U;
     uint64_t uptime_ms = 0U;
     HAL_StatusTypeDef timer_status;
     (void)argument;
@@ -74,12 +84,22 @@ static void sensor_task(void *argument) {
 
         (void)xSemaphoreTake(sample_tick_semaphore, portMAX_DELAY);
         started = hub_stm32_dwt_cycles();
+        if (sequence && hub_bench.intervals < 999U) {
+            uint32_t dt = hub_stm32_cycles_to_us(started - previous);
+            hub_bench.jitter_us[hub_bench.intervals++] =
+                dt > 10000U ? dt - 10000U : 10000U - dt;
+        }
+        previous = started;
         memset(&raw, 0, sizeof(raw));
         raw.sequence = sequence++;
         uptime_ms = hub_extend_tick_ms(uptime_ms, (uint32_t)xTaskGetTickCount());
         raw.timestamp_us = uptime_ms * 1000ULL;
-        mpu_ok = hub_mpu6050_read(&mpu6050, &imu);
-        bmp_ok = hub_bmp280_read(&bmp280, &baro);
+        if (HUB_BENCH_LOSS && sequence > 300U && sequence <= 700U) {
+            mpu_ok = bmp_ok = false;
+        } else {
+            mpu_ok = hub_mpu6050_read(&mpu6050, &imu);
+            bmp_ok = hub_bmp280_read(&bmp280, &baro);
+        }
         hub_sensor_state_update(mpu_ok, &status.mpu6050_online,
                                  &status.mpu6050_consecutive_errors, &counters);
         hub_sensor_state_update(bmp_ok, &status.bmp280_online,
@@ -104,6 +124,12 @@ static void sensor_task(void *argument) {
         }
         if (xQueueSend(raw_queue, &raw, 0U) != pdPASS) {
             counters.raw_queue_drops++;
+        }
+        uint32_t queued = uxQueueMessagesWaiting(raw_queue);
+        if (queued > hub_bench.raw_peak) hub_bench.raw_peak = queued;
+        hub_bench.raw_drops = counters.raw_queue_drops;
+        if (hub_stm32_cycles_to_us(hub_stm32_dwt_cycles() - started) >= 10000U) {
+            hub_bench.acquisition_misses++;
         }
         heartbeat(HUB_TASK_ACQUISITION);
     }
@@ -243,6 +269,7 @@ void HubRtos_TimerPeriodElapsedFromISR(TIM_HandleTypeDef *timer) {
         if (xSemaphoreGiveFromISR(sample_tick_semaphore,
                                   &higher_priority_woken) != pdTRUE) {
             counters.sample_tick_overruns++;
+            hub_bench.timer_overruns++;
         }
         portYIELD_FROM_ISR(higher_priority_woken);
     }

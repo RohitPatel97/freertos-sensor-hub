@@ -18,6 +18,15 @@ jobs:
         run: cmake --build build --parallel
       - name: Run C, simulator, and Python tooling tests
         run: ctest --test-dir build --output-on-failure
+      - run: |
+          python3 tools/uart_bench.py --sim build/sensor_hub_sim > build/uart.json
+          cd build && sha256sum uart.json > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serial-model-${{ github.sha }}
+          path: |
+            build/uart.json
+            build/SHA256SUMS
       - name: Replay a dashboard capture
         run: python3 tools/dashboard.py --file examples/sample_telemetry.ndjson --no-ansi --max-frames 1 > /dev/null
       - name: Check Python syntax
@@ -37,13 +46,15 @@ jobs:
         shell: bash
         run: |
           arm-none-eabi-gcc --version
+          for dma in OFF ON; do
           for watchdog in OFF ON; do
-            cmake -S . -B "build/stm32-$watchdog" -G Ninja \
+            cmake -S . -B "build/stm32-$watchdog-$dma" -G Ninja \
               -DCMAKE_TOOLCHAIN_FILE=cmake/arm-none-eabi.cmake \
               -DCMAKE_BUILD_TYPE=MinSizeRel -DHUB_BUILD_STM32=ON \
-              -DHUB_ENABLE_WATCHDOG="$watchdog" \
+              -DHUB_ENABLE_WATCHDOG="$watchdog" -DHUB_UART_DMA="$dma" \
               -DFETCHCONTENT_BASE_DIR="$PWD/build/target-deps"
-            cmake --build "build/stm32-$watchdog" --parallel 2 | tee "build/stm32-$watchdog/build.log"
+            cmake --build "build/stm32-$watchdog-$dma" --parallel 2 | tee "build/stm32-$watchdog-$dma/build.log"
+          done
           done
       - name: Upload linked images, maps, build logs, and stack reports
         uses: actions/upload-artifact@v4

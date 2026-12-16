@@ -63,3 +63,43 @@ timing, stack margins and resets still require a board.
 [Target build](REFERENCE.md#build-the-stm32-firmware) · [Task deadlines](docs/ARCHITECTURE.md) ·
 [Telemetry](docs/PROTOCOL.md) · [Fault options](docs/SIMULATOR.md) ·
 [Stack measurements](docs/VALIDATION.md) · [MIT license](LICENSE)
+
+## Compare polling with queued DMA
+
+Build the host simulator, then run
+`python3 tools/uart_bench.py --sim build/sensor_hub_sim > build/uart.json`.
+The report reuses each ten-second simulator workload for both senders.
+It models 8N1 wire service, the 60 ms polling timeout and three DMA slots.
+Inspect `trace` for latency and drops. Modeled polling duration excludes
+other tasks. It cannot establish CPU usage or acquisition jitter.
+
+Use the [target build](target/stm32f401re/README.md) with `-DHUB_UART_DMA=OFF`
+and `ON` at MinSizeRel. With the watchdog off, this Arm GNU 13.2.Rel1 build
+used 37,176 and 39,616 RAM bytes respectively, including both snapshot buffers.
+Blocking remains the default. DMA copies into a free slot before publication.
+The head stays reserved through USART transmit completion. Full queues reject
+the newest message. Errors and transfers older than 300 ms are aborted on the
+next submission before reuse. DMA telemetry counts submissions. Check
+`tx_drops` for later failures. USART2 uses DMA1 stream 6, channel 4 per
+[ST RM0368, table 28](https://www.st.com/resource/en/reference_manual/dm00096844-stm32f401xbc-and-stm32f401xe-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=170).
+
+### Physical comparison protocol
+
+For each sender use default settings, then `-DHUB_BENCH_SLOW=ON` (38,400
+baud) and separately `-DHUB_BENCH_LOSS=ON` (400 missing sensor reads).
+Reset between runs. Halt each 11 seconds after acquisition starts. With
+debug symbols available, save the raw snapshots in GDB.
+
+```text
+dump binary memory bench.bin &hub_bench (&hub_bench + 1)
+dump binary memory stacks.bin &hub_stack_high_water_words (&hub_stack_high_water_words + 1)
+```
+
+Run `python3 tools/uart_bench.py --board bench.bin stacks.bin`.
+Jitter is the absolute deviation of the first 999 intervals from 10,000 µs.
+A miss is acquisition work taking at least one period. Timer overruns are
+separate. Busy and submit-to-finish durations use the first 100 transfer
+attempts, including timeouts. Counters run until halt. Telemetry task cycles
+include interrupts during that task and exclude ISR work during other tasks.
+Stack minima use 4-byte words in acquisition, processing, telemetry and health
+order. Keep the same halt time, clock, compiler and probes across runs.
